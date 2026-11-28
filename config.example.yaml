@@ -59,8 +59,8 @@ cancel_velocity_tolerance: 0.02
 # 达标后才回传终态 CANCELED（正整数 >= 1，默认 3）。
 cancel_stationary_frames: 3
 
-# `:cancel` 处于 BRAKING 状态等待机械臂静止的最大超时时间，单位毫秒；超时后保持位姿锁定并附带诊断信息回传 CANCELED
-# （非负数 >= 0，默认 500）。
+# `:cancel` 处于 BRAKING 制动状态等待机械臂静止的最大超时时间，单位毫秒；超时仍未满足连续静止帧数时绝不谎报 CANCELED，
+# 而是继续锁定当前实测位姿并以 EXECUTION_TIMED_OUT（goal_status="aborted"）中止（非负数 >= 0，默认 500）。
 cancel_settle_timeout_ms: 500
 
 # ---------------------------------------------------------------------------
