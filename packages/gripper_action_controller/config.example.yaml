@@ -1,42 +1,39 @@
-# Gripper Action Controller standalone example configuration.
-# Run with:
+# 夹爪动作控制器（Gripper Action Controller）独立配置示例
+# 启动方式：
 #   forge-gripper-action-controller --config packages/gripper_action_controller/config.example.yaml
 
-# Controlled gripper joint name in JointState / JointCommand (string, required).
+# JointState / JointCommand 中受控夹爪的关节名称（必填非空字符串）。
 joint_name: gripper
 
-# Coordinate type of the controlled joint ("prismatic" for metres or "revolute" for radians, required).
+# 受控夹爪关节的坐标类型（必填："prismatic" 表示米制直线开口，"revolute" 表示弧度制旋转关节）。
 coordinate_type: prismatic
 
-# Lower physical command/state bound in metres or radians (finite number, required).
+# 允许下发与观测的物理位置下限，单位 m 或 rad（必填有限数值）。
 min_position: 0.0
 
-# Upper physical command/state bound in metres or radians (finite number >= min_position, required).
+# 允许下发与观测的物理位置上限，单位 m 或 rad（必填有限数值，必须 >= min_position）。
 max_position: 0.105
 
-# Nominal control tick period in milliseconds (number > 0, default: 20).
+# 控制器名义伺服控制周期，单位毫秒（正数 > 0，默认 20）。
 control_period_ms: 20
 
-# Maximum allowed JointState feedback age in milliseconds (number > 0, default: 200).
+# 允许的输入 JointState 反馈最大帧龄，单位毫秒（正数 > 0，默认 200）。
 feedback_timeout_ms: 200
 
-# Position error threshold within which the goal is considered reached (number >= 0, default: 0.001).
+# 判定到达目标位置的位置误差阈值，单位 m 或 rad（非负数 >= 0，默认 0.001）。
 goal_tolerance: 0.001
 
-# Absolute joint velocity threshold below which the jaw is considered stalled against an object
-# (number >= 0, default: 0.001).
+# 判定夹爪接触物体后停止运动的绝对速度阈值，单位 m/s 或 rad/s（非负数 >= 0，默认 0.001）。
 stall_velocity_threshold: 0.001
 
-# Continuous duration below `stall_velocity_threshold` in milliseconds before declaring a stall
-# (number > 0, default: 1000).
+# 速度持续低于 `stall_velocity_threshold` 多久后判定为接触堵转，单位毫秒（正数 > 0，默认 1000）。
 stall_timeout_ms: 1000
 
-# Whether stalling before reaching `goal_tolerance` (e.g. closing around an object) counts as
-# a successful grasp outcome rather than an abort (boolean, default: false).
+# 在到达 `goal_tolerance` 前发生接触堵转（例如夹紧物体）时，是否判定为成功完成（SUCCEEDED）而非中止（布尔值，默认 false）。
 allow_stalling: true
 
-# Maximum total execution duration for one gripper goal in milliseconds (number > 0, default: 5000).
+# 单次夹爪动作目标的整体执行超时时间，单位毫秒（正数 > 0，默认 5000）。
 goal_timeout_ms: 5000
 
-# Bounded LRU cache capacity for deduplicating terminal goal IDs (positive integer, default: 128).
+# 用于终态 goal_id 幂等去重的 LRU 历史结果缓存容量（正整数 >= 1，默认 128）。
 terminal_history_size: 128
