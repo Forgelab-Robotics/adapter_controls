@@ -358,7 +358,7 @@ def test_abort_keeps_commanding_the_measured_position() -> None:
         assert hold.command.position == pytest.approx([0.3, -0.4])
 
 
-# --- M1 Gate B: cancel braking and 3-frame stillness reconciliation --------------
+# --- Cancel braking and multi-frame stillness reconciliation ---------------------
 
 
 def test_cancel_config_defaults() -> None:
@@ -441,6 +441,21 @@ def test_load_config_reads_cancel_fields(tmp_path: Path) -> None:
     assert config.cancel_velocity_tolerance == 0.03
     assert config.cancel_stationary_frames == 4
     assert config.cancel_settle_timeout_ns == 750_000_000
+
+
+def test_root_and_package_config_examples_parse() -> None:
+    from forge_gripper_action_controller.config import load_config as load_gripper_config
+
+    repo_root = Path(__file__).resolve().parents[3]
+    jtc_cfg = load_config(repo_root / "config.example.yaml")
+    assert len(jtc_cfg.joint_names) == 6
+    assert jtc_cfg.cancel_stationary_frames == 3
+
+    gac_cfg = load_gripper_config(
+        repo_root / "packages" / "gripper_action_controller" / "config.example.yaml"
+    )
+    assert gac_cfg.joint_name == "gripper"
+    assert gac_cfg.allow_stalling is True
 
 
 def test_cancel_before_motion_still_finishes_immediately_when_stationary() -> None:

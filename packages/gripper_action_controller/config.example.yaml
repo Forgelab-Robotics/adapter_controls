@@ -1,0 +1,42 @@
+# Gripper Action Controller standalone example configuration.
+# Run with:
+#   forge-gripper-action-controller --config packages/gripper_action_controller/config.example.yaml
+
+# Controlled gripper joint name in JointState / JointCommand (string, required).
+joint_name: gripper
+
+# Coordinate type of the controlled joint ("prismatic" for metres or "revolute" for radians, required).
+coordinate_type: prismatic
+
+# Lower physical command/state bound in metres or radians (finite number, required).
+min_position: 0.0
+
+# Upper physical command/state bound in metres or radians (finite number >= min_position, required).
+max_position: 0.105
+
+# Nominal control tick period in milliseconds (number > 0, default: 20).
+control_period_ms: 20
+
+# Maximum allowed JointState feedback age in milliseconds (number > 0, default: 200).
+feedback_timeout_ms: 200
+
+# Position error threshold within which the goal is considered reached (number >= 0, default: 0.001).
+goal_tolerance: 0.001
+
+# Absolute joint velocity threshold below which the jaw is considered stalled against an object
+# (number >= 0, default: 0.001).
+stall_velocity_threshold: 0.001
+
+# Continuous duration below `stall_velocity_threshold` in milliseconds before declaring a stall
+# (number > 0, default: 1000).
+stall_timeout_ms: 1000
+
+# Whether stalling before reaching `goal_tolerance` (e.g. closing around an object) counts as
+# a successful grasp outcome rather than an abort (boolean, default: false).
+allow_stalling: true
+
+# Maximum total execution duration for one gripper goal in milliseconds (number > 0, default: 5000).
+goal_timeout_ms: 5000
+
+# Bounded LRU cache capacity for deduplicating terminal goal IDs (positive integer, default: 128).
+terminal_history_size: 128

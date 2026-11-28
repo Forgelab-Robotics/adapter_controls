@@ -1,0 +1,92 @@
+# Forge Controls — Joint Trajectory Controller example configuration.
+# Run with:
+#   forge-joint-trajectory-controller --config config.example.yaml
+#
+# Note: this repository also provides `forge-gripper-action-controller`; see the
+# commented GripperActionController reference block at the bottom of this file (or
+# `packages/gripper_action_controller/config.example.yaml`).
+
+# Ordered, unique list of controlled joint names (list[str], required, non-empty).
+joint_names:
+  - joint1
+  - joint2
+  - joint3
+  - joint4
+  - joint5
+  - joint6
+
+# Nominal servo tick period in milliseconds (number > 0, default: 20).
+control_period_ms: 20
+
+# Maximum allowed age of incoming JointState feedback in milliseconds before the
+# controller aborts an active trajectory or refuses new goals (number >= 0, default: 200).
+feedback_timeout_ms: 200
+
+# Maximum per-joint error in radians/metres allowed between the trajectory's initial
+# waypoint and measured JointState at goal admission (number >= 0, default: 0.1).
+start_position_tolerance: 0.10
+
+# Legacy soft path-deviation band retained for YAML backward compatibility
+# (number >= 0, default: 0.15; must not exceed `path_abort_tolerance`).
+path_position_tolerance: 0.15
+
+# Hard per-joint tracking error ceiling in radians/metres above which execution
+# immediately aborts with PATH_TOLERANCE_VIOLATED and holds measured position
+# (number >= path_position_tolerance, default: max(0.5, path_position_tolerance)).
+path_abort_tolerance: 0.50
+
+# Sliding window in milliseconds used to detect a physically stalled actuator while the
+# planned reference keeps advancing (number >= 0, default: 1000).
+stuck_window_ms: 1000
+
+# Minimum planned reference motion inside `stuck_window_ms` before stall checking arms
+# (number >= 0, default: 0.05).
+stuck_reference_epsilon: 0.05
+
+# Minimum measured plant motion required inside `stuck_window_ms` when the reference moved
+# at least `stuck_reference_epsilon` (number >= 0, default: 0.02).
+stuck_actual_epsilon: 0.02
+
+# Default per-joint position tolerance at the final waypoint in radians/metres when the
+# goal itself omits `goal_tolerance` (number >= 0, default: 0.03).
+goal_position_tolerance: 0.03
+
+# Default per-joint velocity settle tolerance at goal completion in rad/s or m/s
+# (number >= 0, default: 0.05).
+goal_velocity_tolerance: 0.05
+
+# Extra settle grace period after planned trajectory end before aborting with
+# GOAL_TOLERANCE_VIOLATED, in milliseconds (number >= 0, default: 500).
+goal_time_tolerance_ms: 500
+
+# Bounded LRU history size for deduplicating terminal goal IDs (positive integer, default: 128).
+result_cache_size: 128
+
+# Maximum per-joint speed in rad/s (or m/s) considered stationary during `:cancel`
+# active braking reconciliation (number >= 0, default: 0.02).
+cancel_velocity_tolerance: 0.02
+
+# Number of consecutive fresh JointState frames within `cancel_velocity_tolerance` required
+# before `:cancel` transitions from BRAKING to terminal CANCELED (integer >= 1, default: 3).
+cancel_stationary_frames: 3
+
+# Maximum time in milliseconds spent waiting in BRAKING before emitting CANCELED with a
+# diagnostic settle-timeout message while continuing to hold pose (number >= 0, default: 500).
+cancel_settle_timeout_ms: 500
+
+# ---------------------------------------------------------------------------
+# Reference: GripperActionController (`forge-gripper-action-controller --config ...`)
+# See `packages/gripper_action_controller/config.example.yaml` for a standalone file:
+#
+# joint_name: gripper                # Controlled gripper joint name (required string)
+# coordinate_type: prismatic         # Joint coordinate kind: "prismatic" (m) or "revolute" (rad)
+# min_position: 0.0                  # Minimum allowed opening/angle (required finite number)
+# max_position: 0.105                # Maximum allowed opening/angle (required finite number >= min_position)
+# control_period_ms: 20              # Control loop tick period in ms (> 0, default: 20)
+# feedback_timeout_ms: 200           # Maximum JointState staleness in ms (> 0, default: 200)
+# goal_tolerance: 0.001              # Position convergence tolerance in m or rad (>= 0, default: 0.001)
+# stall_velocity_threshold: 0.001    # Speed below which contact stall is detected (>= 0, default: 0.001)
+# stall_timeout_ms: 1000             # Stall persistence window in ms (> 0, default: 1000)
+# allow_stalling: true               # Report stalled grasp contact as SUCCEEDED when true (default: false)
+# goal_timeout_ms: 5000              # Overall goal execution timeout in ms (> 0, default: 5000)
+# terminal_history_size: 128         # Deduplicated terminal goal cache capacity (int >= 1, default: 128)
