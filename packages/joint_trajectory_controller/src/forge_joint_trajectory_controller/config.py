@@ -31,6 +31,13 @@ class ControllerConfig:
     goal_velocity_tolerance: float = 0.05
     goal_time_tolerance_ns: int = 500_000_000
     result_cache_size: int = 128
+    # Cancel braking: `:cancel` holds the measured pose instead of following the
+    # remaining trajectory, and CANCELED is only reported once the plant is
+    # verifiably still for `cancel_stationary_frames` consecutive feedback frames
+    # (never while the arm is still coasting on inertia).
+    cancel_velocity_tolerance: float = 0.02
+    cancel_stationary_frames: int = 3
+    cancel_settle_timeout_ns: int = 500_000_000
 
     def __post_init__(self) -> None:
         if not isinstance(self.joint_names, tuple):
@@ -42,6 +49,7 @@ class ControllerConfig:
         if len(set(self.joint_names)) != len(self.joint_names):
             raise ValueError("joint_names items must be unique")
         for name in (
+            "cancel_settle_timeout_ns",
             "control_period_ns",
             "feedback_timeout_ns",
             "goal_time_tolerance_ns",
@@ -60,6 +68,12 @@ class ControllerConfig:
             or self.result_cache_size <= 0
         ):
             raise ValueError("result_cache_size must be a positive integer")
+        if (
+            isinstance(self.cancel_stationary_frames, bool)
+            or not isinstance(self.cancel_stationary_frames, int)
+            or self.cancel_stationary_frames < 1
+        ):
+            raise ValueError("cancel_stationary_frames must be a positive integer")
         for name in (
             "start_position_tolerance",
             "path_position_tolerance",
@@ -68,6 +82,7 @@ class ControllerConfig:
             "stuck_actual_epsilon",
             "goal_position_tolerance",
             "goal_velocity_tolerance",
+            "cancel_velocity_tolerance",
         ):
             value = getattr(self, name)
             if not math.isfinite(value) or value < 0.0:
@@ -103,6 +118,9 @@ def controller_config_from_mapping(data: dict[str, Any]) -> ControllerConfig:
         "goal_velocity_tolerance",
         "goal_time_tolerance_ms",
         "result_cache_size",
+        "cancel_velocity_tolerance",
+        "cancel_stationary_frames",
+        "cancel_settle_timeout_ms",
     }
     unknown = sorted(set(data) - allowed)
     if unknown:
@@ -136,6 +154,13 @@ def controller_config_from_mapping(data: dict[str, Any]) -> ControllerConfig:
             data.get("goal_time_tolerance_ms", 500), "goal_time_tolerance_ms"
         ),
         result_cache_size=_positive_int(data.get("result_cache_size", 128), "result_cache_size"),
+        cancel_velocity_tolerance=float(data.get("cancel_velocity_tolerance", 0.02)),
+        cancel_stationary_frames=_positive_int(
+            data.get("cancel_stationary_frames", 3), "cancel_stationary_frames"
+        ),
+        cancel_settle_timeout_ns=_milliseconds_to_ns(
+            data.get("cancel_settle_timeout_ms", 500), "cancel_settle_timeout_ms"
+        ),
     )
 
 
