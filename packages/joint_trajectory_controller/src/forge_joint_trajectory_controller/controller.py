@@ -24,7 +24,7 @@ from .interpolation import (
 )
 
 GoalStatus = Literal["succeeded", "aborted", "canceled"]
-ControllerState = Literal["IDLE", "ACTIVE", "SETTLING", "HOLDING"]
+ControllerState = Literal["IDLE", "ACTIVE", "SETTLING", "BRAKING", "HOLDING"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +54,15 @@ class _ActiveGoal:
     goal_velocity_tolerance: tuple[float, ...]
     goal_time_tolerance_ns: int
     sequence: int = 0
+    # Cancel braking: set while the plant coasts down after a mid-motion `:cancel`.
+    # CANCELED is only reported once `stationary_frames` consecutive feedback frames
+    # are within `cancel_velocity_tolerance` of zero velocity.
+    braking: bool = False
+    cancel_started_ns: int | None = None
+    stationary_frames: int = 0
+    # Apex latched on the first stationary frame; the servo must never pull back to
+    # a pre-brake pose.
+    brake_hold_positions: tuple[float, ...] | None = None
 
 
 class JointTrajectoryController:
@@ -105,6 +114,19 @@ class JointTrajectoryController:
             velocities=velocities,
             received_ns=now_ns,
         )
+
+        active = self._active
+        if active is not None and active.braking:
+            if all(abs(v) <= self.config.cancel_velocity_tolerance for v in velocities):
+                active.stationary_frames += 1
+                if active.brake_hold_positions is None:
+                    # Latch the natural post-deceleration apex once, so the hold
+                    # command never drags the arm back towards a pre-brake pose.
+                    active.brake_hold_positions = positions
+            else:
+                # Still coasting: the stillness streak must start over.
+                active.stationary_frames = 0
+                active.brake_hold_positions = None
 
     def accept_goal(
         self,
@@ -206,14 +228,40 @@ class JointTrajectoryController:
             return cached
         if self._active is None or self._active.goal_id != goal_id:
             return None
-        hold = self._actual.positions if self._actual is not None else None
-        return self._finish_active(
-            error_code="CANCELED",
-            message="goal canceled by client",
-            goal_status="canceled",
-            now_ns=now_ns,
-            desired=None,
-            hold_positions=hold,
+
+        active = self._active
+        if active.braking:
+            # `motion_server` retries child cancels every 100 ms. A retry must not
+            # restart the brake window nor report a terminal result early.
+            return None
+
+        actual = self._actual
+        nothing_was_moved = actual is None or (
+            active.sequence == 0
+            and all(abs(v) <= self.config.cancel_velocity_tolerance for v in actual.velocities)
+        )
+        if nothing_was_moved:
+            # No motion command was ever issued: cancel is complete immediately.
+            return self._finish_active(
+                error_code="CANCELED",
+                message="goal canceled by client",
+                goal_status="canceled",
+                now_ns=now_ns,
+                desired=None,
+                hold_positions=actual.positions if actual is not None else None,
+            )
+
+        assert actual is not None
+        # The arm is moving: command the measured pose so the servo decelerates,
+        # then wait for real stillness before reporting CANCELED.
+        active.braking = True
+        active.cancel_started_ns = now_ns
+        active.stationary_frames = 0
+        active.brake_hold_positions = None
+        self.state = "BRAKING"
+        return ControllerOutput(
+            goal_id=active.goal_id,
+            command=self._position_command(actual.positions),
         )
 
     def tick(self, now_ns: int) -> ControllerOutput | None:
@@ -236,6 +284,9 @@ class JointTrajectoryController:
             )
 
         assert self._actual is not None
+        if active.braking:
+            return self._tick_braking(active, now_ns)
+
         elapsed_ns = max(0, now_ns - active.started_ns)
         sample = sample_trajectory(active.trajectory, elapsed_ns)
         command = self._position_command(sample.positions)
@@ -324,6 +375,40 @@ class JointTrajectoryController:
             goal_id=active.goal_id,
             command=command,
             feedback=feedback,
+        )
+
+    def _tick_braking(self, active: _ActiveGoal, now_ns: int) -> ControllerOutput:
+        """Settle a canceled goal without ever claiming stillness too early."""
+        assert self._actual is not None
+        assert active.cancel_started_ns is not None
+        hold = (
+            active.brake_hold_positions
+            if active.brake_hold_positions is not None
+            else self._actual.positions
+        )
+        if active.stationary_frames >= self.config.cancel_stationary_frames:
+            # Reconciled: the plant has been still for enough consecutive frames.
+            return self._finish_active(
+                error_code="CANCELED",
+                message="goal canceled and stationary",
+                goal_status="canceled",
+                now_ns=now_ns,
+                desired=None,
+                hold_positions=hold,
+            )
+        if now_ns - active.cancel_started_ns > self.config.cancel_settle_timeout_ns:
+            # Never report a canceled-and-stationary result on a still-moving arm.
+            return self._finish_active(
+                error_code="EXECUTION_TIMED_OUT",
+                message="canceled goal did not settle to zero velocity before timeout",
+                goal_status="aborted",
+                now_ns=now_ns,
+                desired=None,
+                hold_positions=self._actual.positions,
+            )
+        return ControllerOutput(
+            goal_id=active.goal_id,
+            command=self._position_command(hold),
         )
 
     def _stalled(

@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
-from forge_joint_trajectory_controller.config import ControllerConfig
+from forge_joint_trajectory_controller.config import (
+    ControllerConfig,
+    controller_config_from_mapping,
+    load_config,
+)
 from forge_joint_trajectory_controller.controller import JointTrajectoryController
 from forge_msgs import (
     FollowJointTrajectoryGoal,
@@ -350,3 +356,317 @@ def test_abort_keeps_commanding_the_measured_position() -> None:
         assert hold.command is not None
         assert hold.command.mode == "position"
         assert hold.command.position == pytest.approx([0.3, -0.4])
+
+
+# --- Cancel braking and multi-frame stillness reconciliation ---------------------
+
+
+def test_cancel_config_defaults() -> None:
+    config = _config()
+
+    assert config.cancel_velocity_tolerance == 0.02
+    assert config.cancel_stationary_frames == 3
+    assert config.cancel_settle_timeout_ns == 500_000_000
+
+
+@pytest.mark.parametrize("value", [-0.01, float("nan"), float("inf")])
+def test_cancel_velocity_tolerance_must_be_finite_and_non_negative(value: float) -> None:
+    message = "cancel_velocity_tolerance must be finite and non-negative"
+    with pytest.raises(ValueError, match=message):
+        _config(cancel_velocity_tolerance=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, True, 1.5, "3", None])
+def test_cancel_stationary_frames_must_be_a_positive_integer(value: object) -> None:
+    with pytest.raises(ValueError, match="cancel_stationary_frames must be a positive integer"):
+        _config(cancel_stationary_frames=value)
+
+
+@pytest.mark.parametrize("value", [-1, True, 1.5, "500"])
+def test_cancel_settle_timeout_must_be_a_non_negative_integer_ns(value: object) -> None:
+    with pytest.raises(ValueError, match="cancel_settle_timeout_ns"):
+        _config(cancel_settle_timeout_ns=value)
+
+
+def test_controller_config_from_mapping_parses_cancel_fields() -> None:
+    config = controller_config_from_mapping(
+        {
+            "joint_names": ["j1", "j2"],
+            "cancel_velocity_tolerance": 0.05,
+            "cancel_stationary_frames": 5,
+            "cancel_settle_timeout_ms": 250,
+        }
+    )
+
+    assert config.cancel_velocity_tolerance == 0.05
+    assert config.cancel_stationary_frames == 5
+    assert config.cancel_settle_timeout_ns == 250_000_000
+
+
+def test_controller_config_from_mapping_uses_cancel_defaults() -> None:
+    config = controller_config_from_mapping({"joint_names": ["j1"]})
+
+    assert config.cancel_velocity_tolerance == 0.02
+    assert config.cancel_stationary_frames == 3
+    assert config.cancel_settle_timeout_ns == 500_000_000
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"cancel_velocity_tolerance": -0.5},
+        {"cancel_stationary_frames": 0},
+        {"cancel_settle_timeout_ms": -1},
+    ],
+)
+def test_controller_config_from_mapping_rejects_bad_cancel_fields(
+    overrides: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError):
+        controller_config_from_mapping({"joint_names": ["j1"], **overrides})
+
+
+def test_load_config_reads_cancel_fields(tmp_path: Path) -> None:
+    path = tmp_path / "controller.yaml"
+    path.write_text(
+        "joint_names: [j1]\n"
+        "cancel_velocity_tolerance: 0.03\n"
+        "cancel_stationary_frames: 4\n"
+        "cancel_settle_timeout_ms: 750\n",
+        encoding="utf-8",
+    )
+
+    config = load_config(path)
+
+    assert config.cancel_velocity_tolerance == 0.03
+    assert config.cancel_stationary_frames == 4
+    assert config.cancel_settle_timeout_ns == 750_000_000
+
+
+def test_root_and_package_config_examples_parse() -> None:
+    from forge_gripper_action_controller.config import load_config as load_gripper_config
+
+    repo_root = Path(__file__).resolve().parents[3]
+    jtc_cfg = load_config(repo_root / "config.example.yaml")
+    assert len(jtc_cfg.joint_names) == 6
+    assert jtc_cfg.cancel_stationary_frames == 3
+
+    gac_cfg = load_gripper_config(
+        repo_root / "packages" / "gripper_action_controller" / "config.example.yaml"
+    )
+    assert gac_cfg.joint_name == "gripper"
+    assert gac_cfg.allow_stalling is True
+
+
+def test_cancel_before_motion_still_finishes_immediately_when_stationary() -> None:
+    """A pre-motion cancel of an already still plant stays an instant CANCELED."""
+    controller = JointTrajectoryController(_config())
+    controller.update_joint_state(_state((0.2, -0.1)), 0)
+    assert (
+        controller.accept_goal(
+            "goal",
+            _goal(first_time_ns=100, duration_ns=1_000_000),
+            0,
+        )
+        is None
+    )
+
+    canceled = controller.cancel_goal("goal", 1)
+
+    assert canceled is not None and canceled.result is not None
+    assert canceled.result.error_code == "CANCELED"
+    assert canceled.goal_status == "canceled"
+    assert canceled.command is not None
+    assert canceled.command.position == pytest.approx([0.2, -0.1])
+    assert controller.state == "HOLDING"
+    assert controller.active_goal_id is None
+
+
+def test_cancel_before_first_tick_brakes_when_the_arm_is_already_moving() -> None:
+    """`sequence == 0` alone is not proof of stillness: only velocity is."""
+    controller = JointTrajectoryController(_config(path_position_tolerance=2.0))
+    controller.update_joint_state(_state((0.2, -0.2), (0.5, -0.5)), 0)
+    assert (
+        controller.accept_goal(
+            "goal",
+            _goal(first_time_ns=100, duration_ns=1_000_000),
+            0,
+        )
+        is None
+    )
+
+    braking = controller.cancel_goal("goal", 1)
+
+    assert braking is not None
+    assert braking.result is None
+    assert braking.goal_status is None
+    assert braking.command is not None
+    assert braking.command.position == pytest.approx([0.2, -0.2])
+    assert controller.state == "BRAKING"
+    assert controller.active_goal_id == "goal"
+
+
+def test_in_flight_cancel_brakes_then_reports_canceled_after_three_still_frames() -> None:
+    controller = JointTrajectoryController(_config(path_position_tolerance=2.0))
+    controller.update_joint_state(_state(), 0)
+    assert controller.accept_goal("goal", _goal(duration_ns=1_000_000_000), 0) is None
+
+    controller.update_joint_state(_state((0.1, -0.1), (0.4, -0.4)), 20)
+    moving = controller.tick(20)
+    assert moving is not None and moving.result is None
+
+    braking = controller.cancel_goal("goal", 25)
+    assert braking is not None
+    assert braking.result is None, "a cancel must not report a result while coasting"
+    assert braking.goal_status is None
+    assert braking.command is not None
+    assert braking.command.position == pytest.approx([0.1, -0.1])
+    assert controller.state == "BRAKING"
+    assert controller.active_goal_id == "goal"
+
+    # `motion_server` retries the child cancel every 100 ms: stay in BRAKING.
+    assert controller.cancel_goal("goal", 26) is None
+    assert controller.cancel_goal("goal", 27) is None
+    assert controller.state == "BRAKING"
+    assert controller.active_goal_id == "goal"
+
+    # A brand new trajectory must not start while the arm is still coasting.
+    busy = controller.accept_goal("other", _goal(target=(0.2, -0.2)), 28)
+    assert busy is not None and busy.result is not None
+    assert busy.result.error_code == "BUSY"
+    assert controller.state == "BRAKING"
+
+    # Coast-down: hold the live measured pose, never the stale pre-brake pose.
+    controller.update_joint_state(_state((0.14, -0.14), (0.3, -0.3)), 40)
+    coasting = controller.tick(40)
+    assert coasting is not None and coasting.result is None
+    assert coasting.command is not None
+    assert coasting.command.position == pytest.approx([0.14, -0.14])
+
+    # Stillness frame 1 latches the apex; CANCELED is still not reported.
+    controller.update_joint_state(_state((0.18, -0.18), (0.0, 0.0)), 60)
+    first_still = controller.tick(60)
+    assert first_still is not None and first_still.result is None
+    assert first_still.command is not None
+    assert first_still.command.position == pytest.approx([0.18, -0.18])
+
+    # A cancel retry must not reset the stillness streak.
+    assert controller.cancel_goal("goal", 70) is None
+
+    # Stillness frame 2 with encoder jitter inside the tolerance keeps the apex.
+    controller.update_joint_state(_state((0.185, -0.181), (0.019, -0.019)), 80)
+    second_still = controller.tick(80)
+    assert second_still is not None and second_still.result is None
+    assert second_still.command is not None
+    assert second_still.command.position == pytest.approx([0.18, -0.18])
+    assert controller.state == "BRAKING"
+
+    # Stillness frame 3: only now is the arm verifiably stopped.
+    controller.update_joint_state(_state((0.182, -0.179), (0.02, -0.02)), 100)
+    canceled = controller.tick(100)
+    assert canceled is not None and canceled.result is not None
+    assert canceled.result.error_code == "CANCELED"
+    assert canceled.goal_status == "canceled"
+    assert canceled.command is not None
+    assert canceled.command.position == pytest.approx([0.18, -0.18])
+    assert controller.state == "HOLDING"
+    assert controller.active_goal_id is None
+
+    # HOLDING keeps commanding the latched apex, not the jittered last frame.
+    settled = controller.tick(101)
+    assert settled is not None and settled.result is None
+    assert settled.command is not None
+    assert settled.command.position == pytest.approx([0.18, -0.18])
+
+
+def test_braking_stationary_frames_must_be_consecutive() -> None:
+    controller = JointTrajectoryController(_config(path_position_tolerance=2.0))
+    controller.update_joint_state(_state(), 0)
+    assert controller.accept_goal("goal", _goal(duration_ns=1_000_000_000), 0) is None
+    controller.update_joint_state(_state((0.1, -0.1), (0.4, -0.4)), 20)
+    assert controller.tick(20) is not None
+    assert controller.cancel_goal("goal", 30) is not None
+
+    controller.update_joint_state(_state((0.12, -0.12), (0.0, 0.0)), 40)
+    assert controller.tick(40).result is None  # type: ignore[union-attr]
+    controller.update_joint_state(_state((0.13, -0.13), (0.0, 0.0)), 50)
+    assert controller.tick(50).result is None  # type: ignore[union-attr]
+
+    # One moving frame resets the streak and clears the latched apex.
+    controller.update_joint_state(_state((0.15, -0.15), (0.05, -0.05)), 60)
+    moving = controller.tick(60)
+    assert moving is not None and moving.result is None
+    assert moving.command is not None
+    assert moving.command.position == pytest.approx([0.15, -0.15])
+
+    # Three fresh consecutive stationary frames are required after the reset.
+    controller.update_joint_state(_state((0.17, -0.17), (0.0, 0.0)), 70)
+    fresh = controller.tick(70)
+    assert fresh is not None and fresh.result is None
+    assert fresh.command is not None
+    assert fresh.command.position == pytest.approx([0.17, -0.17])
+
+    controller.update_joint_state(_state((0.18, -0.18), (0.0, 0.0)), 80)
+    assert controller.tick(80).result is None  # type: ignore[union-attr]
+
+    controller.update_joint_state(_state((0.19, -0.19), (0.0, 0.0)), 90)
+    canceled = controller.tick(90)
+    assert canceled is not None and canceled.result is not None
+    assert canceled.result.error_code == "CANCELED"
+    assert canceled.goal_status == "canceled"
+    assert canceled.command is not None
+    assert canceled.command.position == pytest.approx([0.17, -0.17])
+
+
+def test_braking_timeout_aborts_instead_of_claiming_stationary() -> None:
+    controller = JointTrajectoryController(
+        _config(path_position_tolerance=2.0, cancel_settle_timeout_ns=100)
+    )
+    controller.update_joint_state(_state(), 0)
+    assert controller.accept_goal("goal", _goal(duration_ns=1_000_000_000), 0) is None
+    controller.update_joint_state(_state((0.1, -0.1), (0.6, -0.6)), 20)
+    assert controller.tick(20) is not None
+    braking = controller.cancel_goal("goal", 30)
+    assert braking is not None and braking.result is None
+    assert controller.state == "BRAKING"
+
+    # A cancel retry must not restart the settle window.
+    assert controller.cancel_goal("goal", 60) is None
+
+    # Exactly at the deadline the arm is still coasting: keep braking, no result.
+    controller.update_joint_state(_state((0.3, -0.3), (0.6, -0.6)), 130)
+    still_braking = controller.tick(130)
+    assert still_braking is not None and still_braking.result is None
+    assert still_braking.command is not None
+    assert still_braking.command.position == pytest.approx([0.3, -0.3])
+
+    # Past the deadline: abort at the measured pose, never a false CANCELED.
+    controller.update_joint_state(_state((0.33, -0.33), (0.5, -0.5)), 140)
+    timed_out = controller.tick(140)
+    assert timed_out is not None and timed_out.result is not None
+    assert timed_out.result.error_code == "EXECUTION_TIMED_OUT"
+    assert timed_out.goal_status == "aborted"
+    assert timed_out.command is not None
+    assert timed_out.command.position == pytest.approx([0.33, -0.33])
+    assert controller.state == "HOLDING"
+    assert controller.active_goal_id is None
+
+
+def test_braking_keeps_the_stale_feedback_guard() -> None:
+    controller = JointTrajectoryController(
+        _config(path_position_tolerance=2.0, feedback_timeout_ns=10)
+    )
+    controller.update_joint_state(_state(), 0)
+    assert controller.accept_goal("goal", _goal(duration_ns=1_000_000_000), 0) is None
+    controller.update_joint_state(_state((0.1, -0.1), (0.4, -0.4)), 20)
+    assert controller.tick(20) is not None
+    assert controller.cancel_goal("goal", 25) is not None
+
+    stale = controller.tick(40)
+
+    assert stale is not None and stale.result is not None
+    assert stale.result.error_code == "FEEDBACK_STALE"
+    assert stale.goal_status == "aborted"
+    assert stale.command is not None
+    assert stale.command.position == pytest.approx([0.1, -0.1])
+

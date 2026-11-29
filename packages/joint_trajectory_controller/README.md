@@ -35,9 +35,14 @@ Outputs:
 
 The controller plays the trajectory reference back; it does not judge whether the
 plant keeps up with it (see `path_abort_tolerance` / `stuck_*` for the two coarse
-abort conditions). After an abort — or a cancel, or a feedback timeout — the
-controller enters `HOLDING` and keeps commanding **the position measured at that
-moment** on every subsequent tick:
+abort conditions). On `:cancel` while moving, the controller enters `BRAKING`,
+commands the measured joint pose, and waits until all joints stay within
+`cancel_velocity_tolerance` (default `0.02 rad/s`) for `cancel_stationary_frames`
+(default `3`) consecutive feedback frames before reporting `CANCELED` (or aborts
+with `EXECUTION_TIMED_OUT` after `cancel_settle_timeout_ms`, default `500 ms`).
+After an abort — or once a cancel has settled, or on a feedback timeout — the
+controller enters `HOLDING` and keeps commanding **the latched/measured position**
+on every subsequent tick:
 
 * no deceleration ramp is generated;
 * no automatic retry or replanning is performed;

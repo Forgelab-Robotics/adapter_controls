@@ -1,6 +1,6 @@
 [project]
 name = "forge-gripper-action-controller"
-version = "2.0.1"
+version = "2.0.2"
 description = "Dora GripperCommand controller for Forge robotics dataflows."
 readme = "README.md"
 requires-python = ">=3.12"
