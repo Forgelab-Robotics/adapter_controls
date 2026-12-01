@@ -2,6 +2,38 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
+## 节点接口与接线
+
+把轨迹或夹爪目标转换为关节指令。两个控制器都读取实测关节状态，向目标发送方反馈进度与终态。
+
+| 运行入口 | 输入 | 输出 | 常见上游类型 | 常见下游类型 |
+| --- | --- | --- | --- | --- |
+| `forge-joint-trajectory-controller` | `tick`, `joint_state`, `trajectory_goal`, `trajectory_cancel` | `joint_command`, `trajectory_feedback`, `trajectory_result` | 规划器 / 机器人 | 机器人 / 规划器 |
+| `forge-gripper-action-controller` | `tick`, `joint_state`, `gripper_goal`, `gripper_cancel` | `joint_command`, `gripper_feedback`, `gripper_result` | 策略 / 机器人 | 机器人 / 策略 |
+
+命令定义 · [pyproject.toml](packages/gripper_action_controller/pyproject.toml) (`forge-gripper-action-controller`) · [pyproject.toml](packages/joint_trajectory_controller/pyproject.toml) (`forge-joint-trajectory-controller`)
+
+端口定义 · [controller.py](packages/gripper_action_controller/src/forge_gripper_action_controller/controller.py) · [node.py](packages/gripper_action_controller/src/forge_gripper_action_controller/node.py) · [controller.py](packages/joint_trajectory_controller/src/forge_joint_trajectory_controller/controller.py) · [node.py](packages/joint_trajectory_controller/src/forge_joint_trajectory_controller/node.py)
+
+示例接线
+
+- [examples/joint_trajectory_controller/dataflow.smoke.yaml](examples/joint_trajectory_controller/dataflow.smoke.yaml) — `trajectory_action_client/trajectory_goal` → `joint_trajectory_controller/trajectory_goal` · `joint_trajectory_controller/joint_command` → `trajectory_action_client/joint_command`
+
+[FR3 示例中的夹爪控制器接线](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/dataflow.yaml)
+
+### Endpoint 注册与 Tool 映射
+
+本仓节点通过 Dora 端口接入，未注册 Forge ToolEndpoint。
+
+### 版本适用范围
+
+| 分支 | 运行环境 | 对应版本源码 |
+| --- | --- | --- |
+| `main` | Forge 2.x | [pyproject.toml](packages/joint_trajectory_controller/pyproject.toml) · [接口实现](packages/gripper_action_controller/src/forge_gripper_action_controller/node.py) |
+| `stable/1.x` | Forge 1.x | [pyproject.toml](https://github.com/PhyAgentOS/operator-controls/blob/16a30dfe22d931edeef2612d16a9a051d6d63b4e/packages/joint_trajectory_controller/pyproject.toml) · [接口实现](https://github.com/PhyAgentOS/operator-controls/blob/16a30dfe22d931edeef2612d16a9a051d6d63b4e/packages/gripper_action_controller/src/forge_gripper_action_controller/node.py) |
+
+默认分支的取消制动支持配置速度阈值与连续静止帧数，判断取消终态时请查看所部署分支的控制器实现。
+
 ## BREAKING CHANGE：Forge 2.x / Dora 1.x 迁移
 
 本次从 Forge 1.x / Dora 0.4.x 升级需要协同部署。节点对接前必须对齐 Forge 包、Dora CLI/coordinator/daemon、本节点及上下游节点的版本；不支持在 Forge 1.x 部署中只替换单个节点。可执行产物也需要使用匹配环境重新构建和部署。仍使用旧技术栈的部署请保留在 `stable/1.x`。

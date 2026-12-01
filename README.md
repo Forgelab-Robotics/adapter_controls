@@ -2,6 +2,38 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
+## Node interfaces and wiring
+
+Translate trajectory or gripper goals into joint commands. Both controllers consume measured state and return feedback and a terminal result to the goal sender.
+
+| Entry point | Inputs | Outputs | Typical upstream | Typical downstream |
+| --- | --- | --- | --- | --- |
+| `forge-joint-trajectory-controller` | `tick`, `joint_state`, `trajectory_goal`, `trajectory_cancel` | `joint_command`, `trajectory_feedback`, `trajectory_result` | planner / robot | robot / planner |
+| `forge-gripper-action-controller` | `tick`, `joint_state`, `gripper_goal`, `gripper_cancel` | `joint_command`, `gripper_feedback`, `gripper_result` | policy / robot | robot / policy |
+
+Declared commands · [pyproject.toml](packages/gripper_action_controller/pyproject.toml) (`forge-gripper-action-controller`) · [pyproject.toml](packages/joint_trajectory_controller/pyproject.toml) (`forge-joint-trajectory-controller`)
+
+Port definitions · [controller.py](packages/gripper_action_controller/src/forge_gripper_action_controller/controller.py) · [node.py](packages/gripper_action_controller/src/forge_gripper_action_controller/node.py) · [controller.py](packages/joint_trajectory_controller/src/forge_joint_trajectory_controller/controller.py) · [node.py](packages/joint_trajectory_controller/src/forge_joint_trajectory_controller/node.py)
+
+Example connections
+
+- [examples/joint_trajectory_controller/dataflow.smoke.yaml](examples/joint_trajectory_controller/dataflow.smoke.yaml) — `trajectory_action_client/trajectory_goal` → `joint_trajectory_controller/trajectory_goal` · `joint_trajectory_controller/joint_command` → `trajectory_action_client/joint_command`
+
+[Gripper controller wiring in the FR3 example](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/dataflow.yaml)
+
+### Endpoints and Tool bindings
+
+This node has no Forge ToolEndpoint registration. Its Dora ports are the integration surface.
+
+### Version lines
+
+| Branch | Runtime family | Source for this line |
+| --- | --- | --- |
+| `main` | Forge 2.x | [pyproject.toml](packages/joint_trajectory_controller/pyproject.toml) · [interface](packages/gripper_action_controller/src/forge_gripper_action_controller/node.py) |
+| `stable/1.x` | Forge 1.x | [pyproject.toml](https://github.com/PhyAgentOS/operator-controls/blob/16a30dfe22d931edeef2612d16a9a051d6d63b4e/packages/joint_trajectory_controller/pyproject.toml) · [interface](https://github.com/PhyAgentOS/operator-controls/blob/16a30dfe22d931edeef2612d16a9a051d6d63b4e/packages/gripper_action_controller/src/forge_gripper_action_controller/node.py) |
+
+The default branch has configurable braking thresholds and consecutive stopped frames for cancellation. Use the controller implementation for the deployed branch when interpreting a cancel result.
+
 ## BREAKING CHANGE: Forge 2.x / Dora 1.x migration
 
 This migration from Forge 1.x / Dora 0.4.x requires coordinated deployment. Align the Forge packages, Dora CLI/coordinator/daemon, this node and its peer nodes before connecting a dataflow; replacing only one node in a Forge 1.x deployment is unsupported. Rebuild and redeploy executable artifacts with the matching environment. Keep `stable/1.x` for deployments that still use the previous stack.
